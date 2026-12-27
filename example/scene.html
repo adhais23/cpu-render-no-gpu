@@ -1,0 +1,147 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:#000;overflow:hidden}
+#wrap{position:relative;width:720px;height:1280px}
+canvas{display:block}
+#label{position:absolute;left:36px;top:56px;color:#fff;font:700 44px system-ui,sans-serif;text-shadow:0 2px 12px #000;line-height:1.15}
+#sub{position:absolute;left:36px;top:150px;color:#ffd9a0;font:500 30px system-ui,sans-serif;text-shadow:0 2px 10px #000}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script>
+</head><body><div id="wrap"><div id="label"></div><div id="sub"></div></div>
+<script type="module">
+import * as THREE from 'three';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {Reflector} from 'three/addons/objects/Reflector.js';
+
+const W=720,H=1280;
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setSize(W,H);renderer.setPixelRatio(1);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.getElementById('wrap').prepend(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x0b1020);
+const camera=new THREE.PerspectiveCamera(42,W/H,0.1,100);
+camera.position.set(6.4,4.6,9.5);camera.lookAt(0,1.5,0);
+
+// procedural textures (noise/bump/roughness) generated once
+function noiseTex(base,vary,rough=false){
+ const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');
+ x.fillStyle=base;x.fillRect(0,0,256,256);
+ for(let i=0;i<9000;i++){const g=Math.random()*vary|0;
+  x.fillStyle=rough?`rgb(${g+90},${g+90},${g+90})`:`rgba(${g},${g*0.7|0},${g*0.4|0},0.25)`;
+  x.fillRect(Math.random()*256,Math.random()*256,2,2);}
+ for(let i=0;i<40;i++){x.strokeStyle='rgba(60,35,15,0.35)';x.beginPath();
+  const y=Math.random()*256;x.moveTo(0,y);x.bezierCurveTo(80,y+6,170,y-6,256,y+3);x.stroke();}
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;return t;}
+const woodTex=noiseTex('#8a5a33',120), bumpTex=noiseTex('#808080',160), roughTex=noiseTex('#666',140,true);
+
+const M={
+ gray:new THREE.MeshStandardMaterial({color:0x9aa0a8,roughness:0.95}),
+ wood:new THREE.MeshStandardMaterial({color:0x9c6a3d,roughness:0.9}),
+ woodFull:new THREE.MeshStandardMaterial({map:woodTex,bumpMap:bumpTex,bumpScale:0.6,roughnessMap:roughTex,roughness:1}),
+ ground:new THREE.MeshStandardMaterial({color:0x2c3038,roughness:0.95}),
+ groundFull:new THREE.MeshStandardMaterial({color:0x232830,roughnessMap:roughTex,roughness:0.55,metalness:0.1}),
+ awning:new THREE.MeshStandardMaterial({color:0xb8452e,roughness:0.85,side:THREE.DoubleSide}),
+ awningSSS:new THREE.MeshStandardMaterial({color:0xc24e33,roughness:0.8,side:THREE.DoubleSide,emissive:0xff6a33,emissiveIntensity:0.35}),
+ dark:new THREE.MeshStandardMaterial({color:0x1a1e2c,roughness:1}),
+ neon:new THREE.MeshStandardMaterial({color:0x201408,emissive:0xffaa22,emissiveIntensity:0.15}),
+ neonOn:new THREE.MeshStandardMaterial({color:0x201408,emissive:0xffb02e,emissiveIntensity:3.2}),
+};
+const swap=[]; // [mesh, plainMat, fullMat]
+function box(w,h,d,x,y,z,plain,full){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),plain);
+ m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;scene.add(m);if(full)swap.push([m,plain,full]);return m;}
+function cyl(rt,rb,h,x,y,z,plain,full,seg=20){const m=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,seg),plain);
+ m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;scene.add(m);if(full)swap.push([m,plain,full]);return m;}
+
+// ground + background buildings (fog targets)
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(40,40),M.ground);
+ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);swap.push([ground,M.ground,M.groundFull]);
+for(let i=0;i<9;i++){const h=3+((i*37)%5);box(2.2,h,2,-9+i*2.3,h/2,-9-(i%3)*2,M.dark,M.dark);}
+// stall: counter, posts, awning, stools, wok, crates, neon sign board
+box(4.6,1.15,1.5,0,0.58,0,M.gray,M.woodFull);
+box(4.9,0.12,1.8,0,1.22,0,M.gray,M.woodFull);
+for(const sx of[-2.15,2.15])for(const sz of[-0.95,0.95])cyl(0.06,0.06,3.1,sx,1.55,sz,M.gray,M.woodFull);
+const awning=box(5.4,0.08,2.9,0,3.15,0,M.gray,M.awning);awning.rotation.x=0.16;
+swap.push([awning,M.awning,M.awningSSS]);
+for(let i=0;i<3;i++){cyl(0.34,0.34,0.09,-1.4+i*1.4,0.62,1.75,M.gray,M.woodFull);
+ cyl(0.05,0.07,0.6,-1.4+i*1.4,0.3,1.75,M.gray,M.woodFull);}
+box(0.8,0.8,0.8,2.9,0.4,1.2,M.gray,M.woodFull);box(0.65,0.65,0.65,2.85,1.13,1.15,M.gray,M.woodFull);
+const sign=box(2.6,0.55,0.1,0,2.62,1.02,M.neon,M.neonOn);
+// wok with fresnel rim shader
+const wokMat=new THREE.ShaderMaterial({uniforms:{uOn:{value:0}},
+ vertexShader:`varying vec3 n;varying vec3 v;void main(){n=normalize(normalMatrix*normal);
+  vec4 mv=modelViewMatrix*vec4(position,1.0);v=normalize(-mv.xyz);
+  gl_Position=projectionMatrix*mv;}`,
+ fragmentShader:`uniform float uOn;varying vec3 n;varying vec3 v;
+  void main(){float f=pow(1.0-abs(dot(normalize(n),normalize(v))),3.0);
+  vec3 base=vec3(0.16,0.17,0.2);vec3 rim=vec3(1.0,0.62,0.25)*f*2.2*uOn;
+  gl_FragColor=vec4(base+rim,1.0);}`});
+const wok=new THREE.Mesh(new THREE.SphereGeometry(0.55,32,16,0,Math.PI*2,Math.PI*0.45,Math.PI*0.55),wokMat);
+wok.position.set(-1.3,1.62,0.25);wok.castShadow=true;scene.add(wok);
+cyl(0.3,0.38,0.35,-1.3,1.45,0.25,M.gray,M.dark);
+// hanging lanterns (emissive spheres)
+const lanterns=[];
+for(let i=0;i<3;i++){const s=new THREE.Mesh(new THREE.SphereGeometry(0.17,20,16),
+ new THREE.MeshStandardMaterial({color:0x331a08,emissive:0xff9a2e,emissiveIntensity:0.2}));
+ s.position.set(-1.8+i*1.8,2.72,1.15);scene.add(s);lanterns.push(s);}
+// puddle planar reflection
+const puddle=new Reflector(new THREE.CircleGeometry(1.7,40),
+ {clipBias:0.003,textureWidth:512,textureHeight:512,color:0x889999});
+puddle.rotation.x=-Math.PI/2;puddle.position.set(0.4,0.02,3.4);puddle.visible=false;scene.add(puddle);
+// fake AO contact discs (cheap AO approximation, stated honestly)
+const aoGroup=new THREE.Group();
+for(const [x,z,r] of [[0,0,3.1],[-1.4,1.75,0.6],[0,1.75,0.6],[1.4,1.75,0.6],[2.9,1.2,0.8]]){
+ const d=new THREE.Mesh(new THREE.CircleGeometry(r,32),
+  new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.42,depthWrite:false}));
+ d.rotation.x=-Math.PI/2;d.position.set(x,0.012,z);aoGroup.add(d);}
+aoGroup.visible=false;scene.add(aoGroup);
+
+// lights
+scene.add(new THREE.AmbientLight(0x8899bb,0.55));
+const dir=new THREE.DirectionalLight(0xffd9b0,0.0);
+dir.position.set(6,9,4);dir.castShadow=true;
+dir.shadow.mapSize.set(1024,1024);dir.shadow.camera.left=-7;dir.shadow.camera.right=7;
+dir.shadow.camera.top=7;dir.shadow.camera.bottom=-7;scene.add(dir);
+const lamp=new THREE.PointLight(0xff9a3c,0,12,1.6);lamp.position.set(0,2.6,1.6);scene.add(lamp);
+
+const composer=new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,camera));
+const bloom=new UnrealBloomPass(new THREE.Vector2(W,H),0.85,0.55,0.72);
+composer.addPass(bloom);
+
+// stage flags: 0 plain .. 11 all on. Order = glossary cheap->expensive-ish, video order:
+const STEPS=['Procedural noise','Bump mapping','Roughness map','Ambient occlusion',
+ 'Directional shadow','Subsurface (aproksimasi)','Planar reflection','Fresnel rim',
+ 'Distance fog','Emissive bloom','ACES tone mapping'];
+window.STEPS=STEPS;
+function applyStage(n){ // n = number of terms ON (0..11)
+ const on=i=>n>i;
+ for(const [m,plain,full] of swap){
+   if(m===awning){m.material=on(5)?M.awningSSS:(on(0)?M.awning:M.gray);}
+   else if(m===sign){m.material=on(9)?M.neonOn:M.neon;}
+   else if(m===ground){m.material=on(2)?M.groundFull:M.ground;}
+   else{ // wood pieces: noise(0) then bump/roughness baked in full mat at 1..2
+     m.material=on(0)?full:plain;}}
+ aoGroup.visible=on(3);
+ dir.intensity=on(4)?2.4:0.0; lamp.intensity=on(4)?14:0;
+ renderer.shadowMap.enabled=on(4);
+ puddle.visible=on(6);
+ wokMat.uniforms.uOn.value=on(7)?1:0;
+ scene.fog=on(8)?new THREE.Fog(0x141c30,11,30):null;
+ scene.background=new THREE.Color(on(8)?0x141c30:0x0b1020);
+ for(const s of lanterns)s.material.emissiveIntensity=on(9)?2.6:0.2;
+ renderer.toneMapping=on(10)?THREE.ACESFilmicToneMapping:THREE.NoToneMapping;
+ renderer.toneMappingExposure=1.15;
+ return on(9); // bloom active?
+}
+window.renderFrame=(stage,t,label,sub)=>{
+ const bloomOn=applyStage(stage);
+ camera.position.x=6.4+Math.sin(t*0.35)*0.55;
+ camera.position.y=4.6+Math.sin(t*0.22)*0.25;
+ camera.lookAt(0,1.5,0);
+ document.getElementById('label').textContent=label||'';
+ document.getElementById('sub').textContent=sub||'';
+ if(bloomOn)composer.render();else renderer.render(scene,camera);
+};
+window.ready=true;
+</script></body></html>
